@@ -1,7 +1,10 @@
-import { PrismaClient } from '../generated/prisma';
+import 'dotenv/config';
+import { PrismaClient } from '../generated/prisma/client.js';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { computeAdherenceForDate, upsertAdherenceScore } from '../lib/adherence';
 
-const prisma = new PrismaClient();
+const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
+const prisma = new PrismaClient({ adapter });
 
 async function runDailyAggregation(targetDate?: Date): Promise<void> {
   const date = targetDate ?? getYesterdayUTC();

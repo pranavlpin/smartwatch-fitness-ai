@@ -16,4 +16,3 @@ function customRender(
 
 export { customRender as render };
 export { screen, fireEvent, waitFor, within, act } from '@testing-library/react';
-export { default as userEvent } from '@testing-library/user-event';
