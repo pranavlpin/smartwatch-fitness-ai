@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { withAuth, type AuthenticatedRequest } from '@/lib/auth';
 import { healthSyncSchema } from '@/lib/validators';
+import { calculatePostSyncStatus } from '@/lib/post-sync';
 
 async function handler(req: AuthenticatedRequest): Promise<NextResponse> {
   try {
@@ -95,7 +96,18 @@ async function handler(req: AuthenticatedRequest): Promise<NextResponse> {
       });
     }
 
-    return NextResponse.json({ synced, errors });
+    // Post-sync: calculate plan adherence and generate motivational message
+    let planStatus = null;
+    if (synced > 0) {
+      try {
+        planStatus = await calculatePostSyncStatus(userId);
+      } catch (err) {
+        console.error('Post-sync status calculation error:', err);
+        // Non-fatal: still return sync results even if plan status fails
+      }
+    }
+
+    return NextResponse.json({ synced, errors, planStatus });
   } catch (error) {
     console.error('Health sync error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

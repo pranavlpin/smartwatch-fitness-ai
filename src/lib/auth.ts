@@ -107,6 +107,22 @@ export type AuthenticatedHandler = (
 
 export function withAuth(handler: AuthenticatedHandler): (req: NextRequest) => Promise<NextResponse> {
   return async (req: NextRequest): Promise<NextResponse> => {
+    // Check Authorization: Bearer header first (for mobile clients)
+    const authHeader = req.headers.get('authorization');
+    if (authHeader?.startsWith('Bearer ')) {
+      try {
+        const token = authHeader.slice(7);
+        const payload = await verifyAccessToken(token);
+        const authReq = req as AuthenticatedRequest;
+        authReq.userId = payload.userId;
+        authReq.userEmail = payload.email;
+        return handler(authReq);
+      } catch {
+        return NextResponse.json({ error: 'Invalid or expired token' }, { status: 401 });
+      }
+    }
+
+    // Fall back to cookie-based auth (for web clients)
     const accessToken = req.cookies.get('access_token')?.value;
 
     if (!accessToken) {

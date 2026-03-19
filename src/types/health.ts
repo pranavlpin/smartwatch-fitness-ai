@@ -29,7 +29,7 @@ export interface AiDailySummary {
   recoveryScore: number | null;
   fatigueScore: number | null;
   aiSummary: string;
-  recommendations: string[] | null;
+  recommendations: string[] | Record<string, unknown> | null;
   generatedAt: string;
 }
 
