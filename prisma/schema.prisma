@@ -1,0 +1,370 @@
+// AI Fitness Planner — Prisma Schema
+// 14 models covering users, devices, health metrics, plans, and AI insights
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ──────────────────────────────────────────────
+// 1. Users
+// ──────────────────────────────────────────────
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  passwordHash  String   @map("password_hash")
+  name          String?
+  age           Int?
+  weightKg      Float?   @map("weight_kg")
+  heightCm      Int?     @map("height_cm")
+  gender        String?
+  fitnessGoal   String?  @map("fitness_goal")
+  activityLevel ActivityLevel @default(BEGINNER) @map("activity_level")
+  timezone      String   @default("UTC")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  devices          Device[]
+  healthMetrics    RawHealthMetric[]
+  sleepSessions    SleepSession[]
+  workoutSessions  WorkoutSession[]
+  fitnessPlans     FitnessPlan[]
+  dailyAggregates  DailyAggregate[]
+  goalCompletions  GoalCompletion[]
+  aiDailySummaries AiDailySummary[]
+  adherenceScores  PlanAdherenceScore[]
+
+  @@map("users")
+}
+
+enum ActivityLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+// ──────────────────────────────────────────────
+// 2. Devices
+// ──────────────────────────────────────────────
+model Device {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  deviceType   String   @map("device_type")
+  manufacturer String?
+  model        String?
+  osVersion    String?  @map("os_version")
+  lastSyncAt   DateTime? @map("last_sync_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  healthMetrics RawHealthMetric[]
+
+  @@map("devices")
+}
+
+// ──────────────────────────────────────────────
+// 3. Raw Health Metrics (5-min resolution)
+//    TimescaleDB hypertable — created via raw SQL migration
+// ──────────────────────────────────────────────
+model RawHealthMetric {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  deviceId        String?  @map("device_id")
+  timestamp       DateTime
+  steps           Int      @default(0)
+  heartRate       Int?     @map("heart_rate")
+  calories        Float    @default(0)
+  distanceM       Float    @default(0) @map("distance_m")
+  activeMinutes   Float    @default(0) @map("active_minutes")
+  floorsClimbed   Int      @default(0) @map("floors_climbed")
+  stressScore     Float?   @map("stress_score")
+  spo2            Float?
+  skinTemperature Float?   @map("skin_temperature")
+  batteryLevel    Int?     @map("battery_level")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, timestamp])
+  @@index([userId, timestamp])
+  @@map("raw_health_metrics")
+}
+
+// ──────────────────────────────────────────────
+// 4. Sleep Sessions
+// ──────────────────────────────────────────────
+model SleepSession {
+  id               String   @id @default(uuid())
+  userId           String   @map("user_id")
+  startTime        DateTime @map("start_time")
+  endTime          DateTime @map("end_time")
+  durationMinutes  Int      @map("duration_minutes")
+  sleepStageLight  Int      @default(0) @map("sleep_stage_light")
+  sleepStageDeep   Int      @default(0) @map("sleep_stage_deep")
+  sleepStageRem    Int      @default(0) @map("sleep_stage_rem")
+  sleepScore       Float?   @map("sleep_score")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startTime])
+  @@map("sleep_sessions")
+}
+
+// ──────────────────────────────────────────────
+// 5. Workout Types (extensible catalog)
+// ──────────────────────────────────────────────
+model WorkoutType {
+  id       String          @id @default(uuid())
+  name     String          @unique
+  category WorkoutCategory
+
+  workoutSessions WorkoutSession[]
+  planWorkouts    PlanWorkout[]
+
+  @@map("workout_types")
+}
+
+enum WorkoutCategory {
+  CARDIO
+  STRENGTH
+  FLEXIBILITY
+  BALANCE
+}
+
+// ──────────────────────────────────────────────
+// 6. Workout Sessions (user-completed workouts)
+// ──────────────────────────────────────────────
+model WorkoutSession {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  workoutTypeId   String?  @map("workout_type_id")
+  workoutType     String?  @map("workout_type_name")
+  startTime       DateTime @map("start_time")
+  endTime         DateTime @map("end_time")
+  durationMinutes Int      @map("duration_minutes")
+  caloriesBurned  Float?   @map("calories_burned")
+  avgHeartRate    Int?     @map("avg_heart_rate")
+  maxHeartRate    Int?     @map("max_heart_rate")
+  distance        Float?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workoutRef  WorkoutType? @relation(fields: [workoutTypeId], references: [id], onDelete: SetNull)
+
+  @@index([userId, startTime])
+  @@map("workout_sessions")
+}
+
+// ──────────────────────────────────────────────
+// 7. Fitness Plans (AI-generated)
+// ──────────────────────────────────────────────
+model FitnessPlan {
+  id          String     @id @default(uuid())
+  userId      String     @map("user_id")
+  planName    String     @map("plan_name")
+  startDate   DateTime   @map("start_date") @db.Date
+  endDate     DateTime   @map("end_date") @db.Date
+  aiPrompt    String?    @map("ai_prompt")
+  planJson    Json?      @map("plan_json")
+  status      PlanStatus @default(ACTIVE)
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planDays        PlanDay[]
+  planAdjustments AiPlanAdjustment[]
+  adherenceScores PlanAdherenceScore[]
+
+  @@index([userId, status])
+  @@map("fitness_plans")
+}
+
+enum PlanStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+// ──────────────────────────────────────────────
+// 8. Plan Days (daily structure within a plan)
+// ──────────────────────────────────────────────
+model PlanDay {
+  id                   String   @id @default(uuid())
+  planId               String   @map("plan_id")
+  date                 DateTime @db.Date
+  stepTarget           Int      @default(0) @map("step_target")
+  sleepTargetHours     Float    @default(0) @map("sleep_target_hours")
+  calorieTarget        Float    @default(0) @map("calorie_target")
+  recoveryScoreTarget  Float?   @map("recovery_score_target")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  plan         FitnessPlan   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  planWorkouts PlanWorkout[]
+
+  @@unique([planId, date])
+  @@map("plan_days")
+}
+
+// ──────────────────────────────────────────────
+// 9. Plan Workouts (multiple workouts per day)
+// ──────────────────────────────────────────────
+model PlanWorkout {
+  id              String          @id @default(uuid())
+  planDayId       String          @map("plan_day_id")
+  workoutTypeId   String?         @map("workout_type_id")
+  durationMinutes Int             @map("duration_minutes")
+  intensity       WorkoutIntensity @default(MEDIUM)
+  targetHrZone    String?         @map("target_hr_zone")
+  sets            Int?
+  reps            Int?
+  notes           String?
+  orderIndex      Int             @default(0) @map("order_index")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  planDay     PlanDay      @relation(fields: [planDayId], references: [id], onDelete: Cascade)
+  workoutType WorkoutType? @relation(fields: [workoutTypeId], references: [id], onDelete: SetNull)
+  reminders   PlanReminder[]
+
+  @@map("plan_workouts")
+}
+
+enum WorkoutIntensity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+// ──────────────────────────────────────────────
+// 10. Daily Aggregates (precomputed for dashboard)
+//     TimescaleDB hypertable — created via raw SQL migration
+// ──────────────────────────────────────────────
+model DailyAggregate {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  date          DateTime @db.Date
+  totalSteps    Int      @default(0) @map("total_steps")
+  avgHr         Int?     @map("avg_hr")
+  maxHr         Int?     @map("max_hr")
+  minHr         Int?     @map("min_hr")
+  sleepHours    Float    @default(0) @map("sleep_hours")
+  activeMinutes Float    @default(0) @map("active_minutes")
+  calories      Float    @default(0)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([userId, date])
+  @@map("daily_aggregates")
+}
+
+// ──────────────────────────────────────────────
+// 11. Goal Completion
+// ──────────────────────────────────────────────
+model GoalCompletion {
+  id             String  @id @default(uuid())
+  userId         String  @map("user_id")
+  date           DateTime @db.Date
+  stepGoalMet    Boolean @default(false) @map("step_goal_met")
+  sleepGoalMet   Boolean @default(false) @map("sleep_goal_met")
+  workoutGoalMet Boolean @default(false) @map("workout_goal_met")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("goal_completion")
+}
+
+// ──────────────────────────────────────────────
+// 12. AI Daily Summary
+// ──────────────────────────────────────────────
+model AiDailySummary {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  date           DateTime @db.Date
+  recoveryScore  Float?   @map("recovery_score")
+  fatigueScore   Float?   @map("fatigue_score")
+  aiSummary      String   @map("ai_summary")
+  recommendations Json?
+  generatedAt    DateTime @default(now()) @map("generated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("ai_daily_summary")
+}
+
+// ──────────────────────────────────────────────
+// 13. AI Plan Adjustments
+// ──────────────────────────────────────────────
+model AiPlanAdjustment {
+  id               String   @id @default(uuid())
+  planId           String   @map("plan_id")
+  date             DateTime @db.Date
+  adjustmentReason String   @map("adjustment_reason")
+  oldPlanJson      Json?    @map("old_plan_json")
+  newPlanJson      Json?    @map("new_plan_json")
+  accepted         Boolean  @default(false)
+  respondedAt      DateTime? @map("responded_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  plan FitnessPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@map("ai_plan_adjustments")
+}
+
+// ──────────────────────────────────────────────
+// 14. Plan Reminders (for Android watch alarms)
+// ──────────────────────────────────────────────
+model PlanReminder {
+  id            String       @id @default(uuid())
+  planWorkoutId String       @map("plan_workout_id")
+  reminderTime  DateTime     @map("reminder_time")
+  type          ReminderType @default(WORKOUT_START)
+  enabled       Boolean      @default(true)
+  sent          Boolean      @default(false)
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  planWorkout PlanWorkout @relation(fields: [planWorkoutId], references: [id], onDelete: Cascade)
+
+  @@index([reminderTime, enabled, sent])
+  @@map("plan_reminders")
+}
+
+enum ReminderType {
+  WORKOUT_START
+  WARMUP
+  COOLDOWN
+}
+
+// ──────────────────────────────────────────────
+// 15. Plan Adherence Scores
+// ──────────────────────────────────────────────
+model PlanAdherenceScore {
+  id               String   @id @default(uuid())
+  userId           String   @map("user_id")
+  planId           String   @map("plan_id")
+  date             DateTime @db.Date
+  stepAdherence    Float    @default(0) @map("step_adherence")
+  sleepAdherence   Float    @default(0) @map("sleep_adherence")
+  calorieAdherence Float    @default(0) @map("calorie_adherence")
+  workoutAdherence Float    @default(0) @map("workout_adherence")
+  overallAdherence Float    @default(0) @map("overall_adherence")
+  deviations       Json     @default("[]")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan FitnessPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, planId, date])
+  @@index([userId, date])
+  @@index([planId, date])
+  @@map("plan_adherence_scores")
+}
